@@ -25,7 +25,7 @@ static void enter_state(MotionState next, uint32_t tick) {
 }
 
 static void reset_sensor(uint32_t tick) {
-    if (ICM20948_I2C_Reset()) {
+    if (ICM20948_SPI_Reset()) {
         enter_state(IMU_RESETTING, tick);
     } else {
         enter_state(IMU_FAULT, tick);
@@ -33,7 +33,7 @@ static void reset_sensor(uint32_t tick) {
 }
 
 static void read_acceleration(uint32_t tick) {
-    if (ICM20948_I2C_ReadAccel(&motion.ax, &motion.ay, &motion.az)) {
+    if (ICM20948_SPI_ReadAccel(&motion.ax, &motion.ay, &motion.az)) {
         motion.ready = 1u;
         state = IMU_RUNNING;
     } else {
@@ -60,7 +60,7 @@ void MotionSensor_Sample(uint32_t tick) {
         break;
     case IMU_RESETTING:
         if (elapsed >= RESET_WAIT_MS) {
-            if (ICM20948_I2C_Configure()) {
+            if (ICM20948_SPI_Configure()) {
                 enter_state(IMU_STARTING, tick);
             } else {
                 enter_state(IMU_FAULT, tick);

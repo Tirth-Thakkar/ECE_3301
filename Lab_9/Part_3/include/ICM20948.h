@@ -22,8 +22,8 @@
 #define ICM20948_ACCEL_SMPLRT_DIV_2 0x11u
 #define ICM20948_ACCEL_CONFIG 0x14u
 
-uint8_t ICM20948_I2C_Reset(void);
-uint8_t ICM20948_I2C_Configure(void);
-uint8_t ICM20948_I2C_ReadAccel(int16_t *ax, int16_t *ay, int16_t *az);
+uint8_t ICM20948_SPI_Reset(void);
+uint8_t ICM20948_SPI_Configure(void);
+uint8_t ICM20948_SPI_ReadAccel(int16_t *ax, int16_t *ay, int16_t *az);
 
 #endif

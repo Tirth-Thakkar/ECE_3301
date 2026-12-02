@@ -27,6 +27,10 @@ static const char *experiment_name(void) {
         return "B:8";
     case EXPERIMENT_B_20_TAD:
         return "B:20";
+    case EXPERIMENT_C_0_TAD:
+        return "C:0";
+    case EXPERIMENT_C_2_TAD:
+        return "C:2";
     default:
         return "";
     }
@@ -55,6 +59,12 @@ void fsm_select_experiment(ExperimentState experiment, uint32_t tick) {
         break;
     case EXPERIMENT_B_20_TAD:
         ADC_Configure(ADC_AN1, ADC_CLOCK_NORMAL, ADC_ACQUIRE_20_TAD);
+        break;
+    case EXPERIMENT_C_0_TAD:
+        ADC_Configure(ADC_AN1, ADC_CLOCK_NORMAL, ADC_ACQUIRE_0_TAD);
+        break;
+    case EXPERIMENT_C_2_TAD:
+        ADC_Configure(ADC_AN1, ADC_CLOCK_NORMAL, ADC_ACQUIRE_2_TAD);
         break;
     default:
         return;

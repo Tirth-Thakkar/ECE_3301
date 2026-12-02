@@ -25,3 +25,17 @@ uint16_t ADC_Read(void) {
     // Retain full result; ADFM=0 experiment shows error
     return value;
 }
+
+/* Build once with -DLAB9_FLOAT_SCALE=1 and once with 0; compare
+ * XC8 program flash bytes in the map output. Keep integer build. */
+#ifndef LAB9_FLOAT_SCALE
+#define LAB9_FLOAT_SCALE 0
+#endif
+uint16_t ADC_BatteryCentivolts(uint16_t counts) {
+#if LAB9_FLOAT_SCALE
+    float cv = ((float)counts * 1260.0f) / 1023.0f;
+    return (uint16_t)(cv + 0.5f);
+#else
+    return (uint16_t)((((uint32_t)counts * 1260UL) + 511UL) / 1023UL);
+#endif
+}

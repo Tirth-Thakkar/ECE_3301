@@ -11,6 +11,8 @@ typedef enum {
     EXPERIMENT_B_2_TAD,
     EXPERIMENT_B_8_TAD,
     EXPERIMENT_B_20_TAD,
+    EXPERIMENT_C_0_TAD,
+    EXPERIMENT_C_2_TAD,
     EXPERIMENT_COUNT
 } ExperimentState;
 
