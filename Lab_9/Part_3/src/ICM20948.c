@@ -94,7 +94,6 @@ static int16_t decode_milligravity(uint8_t high, uint8_t low) {
 uint8_t ICM20948_I2C_ReadAccel(int16_t *ax, int16_t *ay, int16_t *az) {
     uint8_t bytes[6];
 
-    // ICM bursts auto-increment without LIS3DH's sub-address flag
     if (!configured || !ax || !ay || !az || !select_bank(ICM20948_BANK_0) ||
         !I2C_ReadRegisters(address, ICM20948_ACCEL_XOUT_H, bytes,
                            sizeof bytes)) {
