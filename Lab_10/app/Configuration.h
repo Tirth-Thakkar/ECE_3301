@@ -8,7 +8,7 @@
 // CONFIG1H
 #pragma config FOSC =                                                          \
     INTIO67 // Oscillator Selection bits (Internal oscillator block)
-#pragma config PLLCFG = ON // 4X PLL Enable (Oscillator used directly)
+#pragma config PLLCFG = OFF // Run HFINTOSC directly at 16 MHz
 #pragma config PRICLKEN =                                                      \
     ON // Primary clock enable bit (Primary clock is always enabled)
 #pragma config FCMEN = OFF // Fail-Safe Clock Monitor Enable bit (Fail-Safe
@@ -25,15 +25,13 @@
     250 // Brown Out Reset Voltage bits (VBOR set to 1.90 V nominal)
 
 // CONFIG2H
-#pragma config WDTEN = OFF   // Watchdog Timer Enable bits (Watch dog timer is
-                             // always disabled. SWDTEN has no effect.)
-#pragma config WDTPS = 32768 // Watchdog Timer Postscale Select bits (1:32768)
+#pragma config WDTEN = SWON // Software-controlled; enable in Part C
+#pragma config WDTPS = 32 // Nominal 128 ms watchdog period
 
 // CONFIG3H
 #pragma config CCP2MX =                                                        \
     PORTC1 // CCP2 MUX bit (CCP2 input/output is multiplexed with RC1)
-#pragma config PBADEN = ON // PORTB A/D Enable bit (PORTB<5:0> pins are
-                           // configured as analog input channels on Reset)
+#pragma config PBADEN = OFF // Buttons and encoder are digital
 #pragma config CCP3MX =                                                        \
     PORTB5 // P3A/CCP3 Mux bit (P3A/CCP3 input/output is multiplexed with RB5)
 #pragma config HFOFST =                                                        \
@@ -47,8 +45,7 @@
 // CONFIG4L
 #pragma config STVREN = ON // Stack Full/Underflow Reset Enable bit (Stack
                            // full/underflow will cause Reset)
-#pragma config LVP = ON    // Single-Supply ICSP Enable bit (Single-Supply ICSP
-                           // enabled if MCLRE is also 1)
+#pragma config LVP = OFF // Free RB5/PGM for IMU chip select
 #pragma config XINST =                                                         \
     OFF // Extended Instruction Set Enable bit (Instruction set extension and
         // Indexed Addressing mode disabled (Legacy mode))

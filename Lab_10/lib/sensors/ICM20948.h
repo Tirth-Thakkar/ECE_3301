@@ -3,8 +3,6 @@
 
 #include <stdint.h>
 
-#define ICM20948_ADDRESS_DEFAULT 0x69u
-#define ICM20948_ADDRESS_ALTERNATE 0x68u
 #define ICM20948_REG_BANK_SEL 0x7fu
 #define ICM20948_BANK_0 0x00u
 #define ICM20948_BANK_2 0x20u
@@ -22,8 +20,8 @@
 #define ICM20948_ACCEL_SMPLRT_DIV_2 0x11u
 #define ICM20948_ACCEL_CONFIG 0x14u
 
-uint8_t ICM20948_I2C_Reset(void);
-uint8_t ICM20948_I2C_Configure(void);
-uint8_t ICM20948_I2C_ReadAccel(int16_t *ax, int16_t *ay, int16_t *az);
+uint8_t ICM20948_Reset(void);
+uint8_t ICM20948_Configure(void);
+uint8_t ICM20948_ReadAccel(int16_t *ax, int16_t *ay, int16_t *az);
 
 #endif

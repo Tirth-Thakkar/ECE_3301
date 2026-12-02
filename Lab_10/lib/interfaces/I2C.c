@@ -1,7 +1,8 @@
 #include "I2C.h"
+#include "System.h"
 #include <xc.h>
 
-#define I2C_TIMEOUT 10000u
+#define I2C_TIMEOUT_US 4000u
 #define I2C_PIN_MASK 0x03u
 #define I2C_BUSY_MASK 0x1fu
 #define I2C_READ_WRITE_MASK 0x04u
@@ -14,10 +15,15 @@
 #define I2C_START 0
 #define I2C_REPEATED_START 1
 
+static uint16_t transaction_started;
+
+static uint8_t expired(void) {
+    return (uint16_t)(System_TimeUs() - transaction_started) >= I2C_TIMEOUT_US;
+}
+
 static int wait_idle(void) {
-    uint16_t remaining = I2C_TIMEOUT;
     while ((SSP2CON2 & I2C_BUSY_MASK) || (SSP2STAT & I2C_READ_WRITE_MASK)) {
-        if (--remaining == 0u) {
+        if (expired()) {
             return 0;
         }
     }
@@ -25,9 +31,8 @@ static int wait_idle(void) {
 }
 
 static int wait_done(void) {
-    uint16_t remaining = I2C_TIMEOUT;
     while (!PIR3bits.SSP2IF) {
-        if (PIR3bits.BCL2IF || --remaining == 0u) {
+        if (PIR3bits.BCL2IF || expired()) {
             return 0;
         }
     }
@@ -103,6 +108,7 @@ int I2C_ReadRegisters(uint8_t address, uint8_t reg, uint8_t *data,
     if (address > I2C_ADDRESS_MAX || !data || !count) {
         return 0;
     }
+    transaction_started = System_TimeUs();
 
     int ok =
         start(I2C_START) &&
@@ -113,6 +119,9 @@ int I2C_ReadRegisters(uint8_t address, uint8_t reg, uint8_t *data,
         ok = read_byte(&data[i], i == count - 1u);
     }
     int stopped = stop();
+    if (!ok || !stopped) {
+        I2C_Init(); // Release MSSP2
+    }
     return ok && stopped;
 }
 
@@ -120,9 +129,13 @@ int I2C_WriteRegister(uint8_t address, uint8_t reg, uint8_t value) {
     if (address > I2C_ADDRESS_MAX) {
         return 0;
     }
+    transaction_started = System_TimeUs();
     int ok = start(I2C_START) &&
              write_byte((uint8_t)(address << I2C_ADDRESS_SHIFT)) &&
              write_byte(reg) && write_byte(value);
     int stopped = stop();
+    if (!ok || !stopped) {
+        I2C_Init();
+    }
     return ok && stopped;
 }

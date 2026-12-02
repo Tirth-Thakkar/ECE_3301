@@ -4,7 +4,8 @@
 #include <stdint.h>
 
 void Indicators_Init(void);
-void Indicators_ShowBits(uint16_t value, uint8_t lower_nibble);
-void Indicators_FormatBinary(uint16_t value, char bits[11]);
+void Indicators_Show(uint8_t armed, uint8_t fault, uint8_t low_battery,
+                     uint8_t rpm_mode, uint8_t host_ok);
+void Indicators_Heartbeat(uint32_t now_ms);
 
 #endif

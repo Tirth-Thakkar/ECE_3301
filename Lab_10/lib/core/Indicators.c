@@ -1,29 +1,31 @@
 #include "Indicators.h"
 #include <xc.h>
 
+static uint32_t heartbeat_ms;
+
 void Indicators_Init(void) {
-  /* D2..D5 use RA4..RA7. Preserve AN0, AN1, and all LCD/I2C pins. */
-  ANSELA &= 0x0fu;
-  LATA &= 0x0fu;
-  TRISA &= 0x0fu;
+    // RA4 is timing marker
+    ANSELA &= 0x13u;
+    LATA &= 0x13u;
+    TRISA &= 0x13u;
+    ANSELEbits.ANSE1 = 0u;
+    LATEbits.LATE1 = 0u;
+    TRISEbits.TRISE1 = 0u;
+    heartbeat_ms = 0u;
 }
 
-void Indicators_ShowBits(uint16_t value, uint8_t lower_nibble) {
-  uint8_t nibble;
-
-  if (lower_nibble) {
-    nibble = (uint8_t)(value & 0x0fu);
-  } else {
-    nibble = (uint8_t)((value >> 6) & 0x0fu);
-  }
-  LATA = (uint8_t)((LATA & 0x0fu) | (uint8_t)(nibble << 4));
+void Indicators_Show(uint8_t armed, uint8_t fault, uint8_t low_battery,
+                     uint8_t rpm_mode, uint8_t host_ok) {
+    LATAbits.LATA2 = fault != 0u;
+    LATAbits.LATA3 = low_battery != 0u;
+    LATAbits.LATA6 = rpm_mode != 0u;
+    LATAbits.LATA7 = host_ok != 0u;
+    LATEbits.LATE1 = armed != 0u;
 }
 
-void Indicators_FormatBinary(uint16_t value, char bits[11]) {
-  uint8_t bit;
-
-  for (bit = 0u; bit < 10u; ++bit) {
-    bits[bit] = (value & ((uint16_t)1u << (9u - bit))) ? '1' : '0';
-  }
-  bits[10] = '\0';
+void Indicators_Heartbeat(uint32_t now_ms) {
+    if ((uint32_t)(now_ms - heartbeat_ms) >= 500u) {
+        heartbeat_ms = now_ms;
+        LATAbits.LATA5 ^= 1u;
+    }
 }

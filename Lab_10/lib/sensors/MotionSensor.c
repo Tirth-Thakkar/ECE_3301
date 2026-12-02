@@ -1,5 +1,6 @@
 #include "MotionSensor.h"
 #include "ICM20948.h"
+#include "SPI.h"
 
 #define SENSOR_RETRY_MS 1000u
 #define POWERUP_WAIT_MS 100u
@@ -25,7 +26,7 @@ static void enter_state(MotionState next, uint32_t tick) {
 }
 
 static void reset_sensor(uint32_t tick) {
-    if (ICM20948_I2C_Reset()) {
+    if (ICM20948_Reset()) {
         enter_state(IMU_RESETTING, tick);
     } else {
         enter_state(IMU_FAULT, tick);
@@ -33,8 +34,9 @@ static void reset_sensor(uint32_t tick) {
 }
 
 static void read_acceleration(uint32_t tick) {
-    if (ICM20948_I2C_ReadAccel(&motion.ax, &motion.ay, &motion.az)) {
+    if (ICM20948_ReadAccel(&motion.ax, &motion.ay, &motion.az)) {
         motion.ready = 1u;
+        motion.last_good_ms = tick;
         state = IMU_RUNNING;
     } else {
         enter_state(IMU_FAULT, tick);
@@ -42,9 +44,11 @@ static void read_acceleration(uint32_t tick) {
 }
 
 void MotionSensor_Init(uint32_t tick) {
+    SPI_Init();
     motion.ax = 0;
     motion.ay = 0;
     motion.az = 0;
+    motion.last_good_ms = tick;
     enter_state(IMU_POWERUP, tick);
 }
 
@@ -60,7 +64,7 @@ void MotionSensor_Sample(uint32_t tick) {
         break;
     case IMU_RESETTING:
         if (elapsed >= RESET_WAIT_MS) {
-            if (ICM20948_I2C_Configure()) {
+            if (ICM20948_Configure()) {
                 enter_state(IMU_STARTING, tick);
             } else {
                 enter_state(IMU_FAULT, tick);
@@ -84,3 +88,7 @@ void MotionSensor_Sample(uint32_t tick) {
 }
 
 const MotionData *MotionSensor_Data(void) { return &motion; }
+
+uint8_t MotionSensor_IsFresh(uint32_t now_ms) {
+    return motion.ready && (uint32_t)(now_ms - motion.last_good_ms) <= 100u;
+}

@@ -1,8 +1,7 @@
 #include "BMP280.h"
 #include "I2C.h"
+#include "System.h"
 #include <xc.h>
-
-#define _XTAL_FREQ 16000000UL
 
 static struct {
     uint16_t t1, p1;
@@ -33,7 +32,8 @@ int BMP280_Init(void) {
     }
     __delay_ms(BMP280_RESET_DELAY_MS);
 
-    for (uint8_t attempt = 0u;; ++attempt) {
+    uint16_t nvm_started = System_TimeUs();
+    while (1) {
         if (!I2C_ReadRegisters(BMP280_ADDRESS, BMP280_STATUS_REG, &status,
                                1u)) {
             return 0;
@@ -41,7 +41,7 @@ int BMP280_Init(void) {
         if (!(status & BMP280_NVM_BUSY_MASK)) {
             break;
         }
-        if (attempt == BMP280_NVM_POLL_LIMIT - 1u) {
+        if ((uint16_t)(System_TimeUs() - nvm_started) >= 2000u) {
             return 0;
         }
         __delay_us(BMP280_NVM_POLL_US);
@@ -69,7 +69,7 @@ int BMP280_Init(void) {
         return 0;
     }
 
-    // Set config while asleep, then enable T x2 / P x16 in normal mode. 
+    // Set config while asleep, then enable T x2 / P x16 in normal mode.
     initialized = I2C_WriteRegister(BMP280_ADDRESS, BMP280_CONFIG_REG,
                                     BMP280_CONFIG_VALUE) &&
                   I2C_WriteRegister(BMP280_ADDRESS, BMP280_CTRL_MEAS_REG,
@@ -77,57 +77,40 @@ int BMP280_Init(void) {
     return initialized;
 }
 
-static float compensate_temperature(int32_t raw_temperature, float *t_fine) {
-    float linear_delta = (float)raw_temperature / TEMP_LINEAR_RAW_SCALE -
-                         (float)calibration.t1 / TEMP_LINEAR_CAL_SCALE;
-    float quadratic_delta = (float)raw_temperature / TEMP_QUADRATIC_RAW_SCALE -
-                            (float)calibration.t1 / TEMP_QUADRATIC_CAL_SCALE;
-
-    float linear_correction = linear_delta * (float)calibration.t2;
-    float quadratic_correction =
-        quadratic_delta * quadratic_delta * (float)calibration.t3;
-
-    *t_fine = linear_correction + quadratic_correction;
-    return *t_fine / TEMP_FINE_SCALE;
+// Bosch DS001 section 8.2: 32-bit integer compensation at the 4 MIPS lab clock.
+static int32_t compensate_temperature(int32_t raw, int32_t *fine) {
+    int32_t delta = (raw >> 4) - (int32_t)calibration.t1;
+    int32_t linear = (((raw >> 3) - (int32_t)calibration.t1 * 2L) *
+                      (int32_t)calibration.t2) >>
+                     11;
+    int32_t quadratic =
+        (((delta * delta) >> 12) * (int32_t)calibration.t3) >> 14;
+    *fine = linear + quadratic;
+    return (*fine * 5L + 128L) >> 8; // Hundredths of a degree C.
 }
 
-static float compensate_pressure(int32_t raw_pressure, float t_fine) {
-    float temperature_delta = t_fine / PRESS_TEMP_DIVISOR - PRESS_TEMP_OFFSET;
-
-    float quadratic_offset = temperature_delta * temperature_delta *
-                             (float)calibration.p6 /
-                             PRESS_QUADRATIC_OFFSET_SCALE;
-    float linear_offset =
-        temperature_delta * (float)calibration.p5 * PRESS_LINEAR_OFFSET_GAIN;
-    float pressure_offset = quadratic_offset + linear_offset;
-    pressure_offset = pressure_offset / PRESS_OFFSET_DIVISOR +
-                      (float)calibration.p4 * PRESS_OFFSET_CAL_GAIN;
-
-    float quadratic_scale = (float)calibration.p3 * temperature_delta *
-                            temperature_delta / PRESS_QUADRATIC_SCALE_DIVISOR;
-    float linear_scale = (float)calibration.p2 * temperature_delta;
-    float pressure_scale =
-        (quadratic_scale + linear_scale) / PRESS_SCALE_DIVISOR;
-    pressure_scale = (1.0f + pressure_scale / PRESS_CAL_SCALE_DIVISOR) *
-                     (float)calibration.p1;
-
-    if (pressure_scale == 0.0f) {
-        return 0.0f;
+static uint32_t compensate_pressure(int32_t raw, int32_t fine) {
+    int32_t a = (fine >> 1) - 64000L;
+    int32_t square = (a >> 2) * (a >> 2);
+    int32_t offset = (square >> 11) * (int32_t)calibration.p6;
+    offset += a * (int32_t)calibration.p5 * 2L;
+    offset = (offset >> 2) + (int32_t)calibration.p4 * 65536L;
+    int32_t scale = (((int32_t)calibration.p3 * (square >> 13)) >> 3) +
+                    (((int32_t)calibration.p2 * a) >> 1);
+    scale = ((32768L + (scale >> 18)) * (int32_t)calibration.p1) >> 15;
+    if (!scale) {
+        return 0u;
     }
-
-    float pressure = PRESS_RAW_RANGE - (float)raw_pressure;
-    pressure -= pressure_offset / PRESS_RAW_OFFSET_DIVISOR;
-    pressure = pressure * PRESS_RAW_GAIN / pressure_scale;
-
-    float quadratic_correction = (float)calibration.p9 * pressure * pressure /
-                                 PRESS_QUADRATIC_CORRECTION_SCALE;
-    float linear_correction =
-        pressure * (float)calibration.p8 / PRESS_LINEAR_CORRECTION_SCALE;
-    float pressure_correction =
-        (quadratic_correction + linear_correction + (float)calibration.p7) /
-        PRESS_CORRECTION_SCALE;
-
-    return pressure + pressure_correction;
+    uint32_t pressure =
+        ((uint32_t)(1048576L - raw) - (uint32_t)(offset >> 12)) * 3125UL;
+    pressure = pressure < 0x80000000UL ? (pressure * 2UL) / (uint32_t)scale
+                                       : (pressure / (uint32_t)scale) * 2UL;
+    int32_t curve = ((int32_t)calibration.p9 *
+                     (int32_t)(((pressure >> 3) * (pressure >> 3)) >> 13)) >>
+                    12;
+    int32_t linear = ((int32_t)(pressure >> 2) * (int32_t)calibration.p8) >> 13;
+    return (uint32_t)((int32_t)pressure +
+                      ((curve + linear + (int32_t)calibration.p7) >> 4));
 }
 
 int BMP280_ReadSample(BMP280Sample *sample) {
@@ -139,10 +122,18 @@ int BMP280_ReadSample(BMP280Sample *sample) {
     }
     int32_t raw_pressure = read_u20(bytes);
     int32_t raw_temperature = read_u20(bytes + BMP280_TEMPERATURE_OFFSET);
-    float t_fine;
+    if (raw_pressure == 0x80000L || raw_temperature == 0x80000L) {
+        return 0;
+    }
+    int32_t t_fine;
     BMP280Sample result;
-    result.temperature_c = compensate_temperature(raw_temperature, &t_fine);
-    result.pressure_pa = compensate_pressure(raw_pressure, t_fine);
+    result.temperature_c =
+        (float)compensate_temperature(raw_temperature, &t_fine) / 100.0f;
+    if (result.temperature_c < BMP280_TEMPERATURE_MIN_C ||
+        result.temperature_c > BMP280_TEMPERATURE_MAX_C) {
+        return 0;
+    }
+    result.pressure_pa = (float)compensate_pressure(raw_pressure, t_fine);
     if (!(result.pressure_pa >= BMP280_PRESSURE_MIN_PA &&
           result.pressure_pa <= BMP280_PRESSURE_MAX_PA &&
           result.temperature_c >= BMP280_TEMPERATURE_MIN_C &&

@@ -33,11 +33,13 @@ static void reset_reference(void) {
     discarded = 0u;
     flight.calibration_count = 0u;
     reference_pa = 0.0f;
+    flight.baseline_valid = 0u;
     first_pa = 0.0f;
     pressure_sum = 0.0f;
     minimum_pa = 0.0f;
     maximum_pa = 0.0f;
     flight.altitude_m = 0.0f;
+    flight.raw_altitude_m = 0.0f;
     flight.vertical_state = GROUND;
     history_index = 0u;
     history_count = 0u;
@@ -47,8 +49,8 @@ static void reset_reference(void) {
 static void start_sensor(uint32_t tick) {
     I2C_Init();
     if (BMP280_Init()) {
-        reset_reference();
-        flight.status = CALIBRATING;
+        // A recovered connection must not silently establish a new altitude zero.
+        flight.status = flight.baseline_valid ? RUNNING : CALIBRATING;
     } else {
         flight.status = SENSOR_FAULT;
         retry_started_ms = tick;
@@ -65,6 +67,7 @@ static uint8_t read_sample(uint32_t tick) {
     }
     flight.pressure_pa = sample.pressure_pa;
     flight.temperature_c = sample.temperature_c;
+    flight.last_good_ms = tick;
     return 1u;
 }
 
@@ -93,6 +96,7 @@ static void calibrate_reference(void) {
             reset_reference();
         } else {
             reference_pa = first_pa + pressure_sum / CALIBRATION_SAMPLES;
+            flight.baseline_valid = 1u;
             flight.status = RUNNING;
         }
     }
@@ -104,13 +108,18 @@ static void update_altitude(void) {
         ALTITUDE_SCALE_M *
         (1.0f - powf(pressure_ratio, ALTITUDE_PRESSURE_EXPONENT));
 
+    flight.raw_altitude_m = raw_altitude_m;
     flight.altitude_m = FILTER_ALPHA * flight.altitude_m +
                         (1.0f - FILTER_ALPHA) * raw_altitude_m;
 }
 
-void Altimeter_Init(uint32_t tick) { start_sensor(tick); }
+void Altimeter_Init(uint32_t tick) {
+    reset_reference();
+    flight.last_good_ms = tick;
+    start_sensor(tick);
+}
 
-void Altimeter_Sample(uint32_t tick) {
+void Altimeter_Sample(uint32_t tick, uint8_t disarmed) {
     switch (flight.status) {
     case SENSOR_FAULT:
         if ((uint32_t)(tick - retry_started_ms) >= SENSOR_RETRY_MS) {
@@ -118,7 +127,7 @@ void Altimeter_Sample(uint32_t tick) {
         }
         break;
     case CALIBRATING:
-        if (read_sample(tick)) {
+        if (disarmed && read_sample(tick)) {
             calibrate_reference();
         }
         break;
@@ -168,3 +177,19 @@ void Altimeter_UpdateMotion(void) {
 }
 
 const FlightData *Altimeter_Data(void) { return &flight; }
+
+uint8_t Altimeter_Rezero(uint8_t disarmed) {
+    if (!disarmed) {
+        return 0u;
+    }
+    reset_reference();
+    if (flight.status != SENSOR_FAULT) {
+        flight.status = CALIBRATING;
+    }
+    return 1u;
+}
+
+uint8_t Altimeter_IsFresh(uint32_t now_ms) {
+    return flight.baseline_valid && flight.status == RUNNING &&
+           (uint32_t)(now_ms - flight.last_good_ms) <= 500u;
+}

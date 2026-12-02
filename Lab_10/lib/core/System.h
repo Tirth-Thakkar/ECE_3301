@@ -3,14 +3,13 @@
 
 #include <stdint.h>
 
-#define TASK_SENSOR 0x01u
-#define TASK_MOTION 0x02u
-#define TASK_DISPLAY 0x04u
-#define TASK_IMU 0x08u
-
 void System_Init(void);
 void System_StartTimer(void);
 void System_TimerInterrupt(void);
-uint32_t System_ReadEvents(uint8_t *tasks);
+void System_EStopInterrupt(void);
+uint8_t System_EStopLatched(void);
+uint8_t System_ClearEStop(void);
+uint32_t System_ReadTicks(void);
+uint16_t System_TimeUs(void);
 
 #endif
