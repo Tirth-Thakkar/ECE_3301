@@ -19,10 +19,7 @@ void main(void) {
 }
 
 void __interrupt(high_priority) high_isr(void) {
-    System_EStopInterrupt();
-    if (System_EStopLatched()) {
-        Servo_SetPulse(SERVO_NEUTRAL_US);
-    }
+    fsm_estop_interrupt();
     Servo_Interrupt();
     Encoder_Interrupt();
 }

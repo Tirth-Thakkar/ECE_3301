@@ -26,6 +26,7 @@ void System_Init(void) {
     LATBbits.LATB5 = 1u;
     LATEbits.LATE0 = 0u;
     LATEbits.LATE1 = 0u;
+    LATEbits.LATE2 = 0u;
     LATAbits.LATA4 = 0u;
     ANSELA = 0x03u;
     ANSELB = 0u;
@@ -42,6 +43,7 @@ void System_Init(void) {
     TRISCbits.TRISC2 = 0u;
     TRISEbits.TRISE0 = 0u;
     TRISEbits.TRISE1 = 0u;
+    TRISEbits.TRISE2 = 0u;
 
     // Timer0: 16 MHz / 4 / 16 = 250 kHz, 250 counts per millisecond.
     T0CON = 0x43u;
@@ -94,7 +96,7 @@ void System_TimerInterrupt(void) {
     ++ticks;
     uint8_t next = (uint8_t)(tick_slot ^ 1u);
     tick_copy[next] = ticks;
-    tick_slot = next; 
+    tick_slot = next;
 }
 
 void System_EStopInterrupt(void) {

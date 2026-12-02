@@ -24,7 +24,7 @@ typedef struct {
     uint8_t page;
     uint8_t rpm_mode;
     uint8_t low_battery;
-    uint8_t faults;
+    volatile uint8_t faults;
     uint8_t host_seen;
     uint8_t arm_released;
     uint8_t critical_samples;
@@ -37,5 +37,6 @@ typedef struct {
 
 void fsm_init(void);
 void fsm_run(uint32_t tick);
+void fsm_estop_interrupt(void);
 
 #endif

@@ -1,6 +1,7 @@
 #include "Dashboard.h"
 #include "LCD.h"
 #include <stdio.h>
+#include <xc.h>
 
 static LCDPage previous_page = PAGE_COUNT;
 static uint8_t row;
@@ -48,7 +49,7 @@ static void status_line(char *line, uint8_t which, const DashboardData *data) {
         snprintf(line, 17u, "F%02X T%3u%% HB%c", (unsigned int)data->faults,
                  (unsigned int)data->adc->throttle, data->host_ok ? '+' : '-');
     } else {
-        snprintf(line, 17u, "F%02X T--- HB%c", (unsigned int)data->faults,
+        snprintf(line, 17u, "F%02X T---- HB%c", (unsigned int)data->faults,
                  data->host_ok ? '+' : '-');
     }
 }
@@ -103,7 +104,7 @@ void Dashboard_Update(LCDPage page, const DashboardData *data, uint32_t tick) {
                 snprintf(line, sizeof line, "T%4u R%4u RPM",
                          (unsigned int)data->rpm_target, (unsigned int)rpm);
             } else {
-                snprintf(line, sizeof line, "T%4u R --- RPM", (unsigned int)data->rpm_target);
+                snprintf(line, sizeof line, "T%4u R---- RPM", (unsigned int)data->rpm_target);
             }
         } else {
             snprintf(line, sizeof line, "D%3u.%u%% S%4u us",
@@ -120,6 +121,8 @@ void Dashboard_Update(LCDPage page, const DashboardData *data, uint32_t tick) {
     default:
         return;
     }
+    LATEbits.LATE2 = 1u;
     LCD_PrintLine(row, line); // Pads/truncates to 16 characters without clearing.
+    LATEbits.LATE2 = 0u;
     row ^= 1u;
 }

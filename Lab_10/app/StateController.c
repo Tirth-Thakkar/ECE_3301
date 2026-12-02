@@ -49,11 +49,31 @@ static const SpeedPoint speed_table[] = {{0u, 0u},     {30u, 200u},
                                          {120u, 800u}, {150u, 1000u}};
 
 static uint8_t due(uint32_t now, uint32_t *last, uint16_t period) {
-    if ((uint32_t)(now - *last) < period) {
+    uint32_t elapsed = (uint32_t)(now - *last);
+    if (elapsed < period) {
         return 0u;
     }
-    *last = now; // Skip missed releases
+    *last = now - elapsed % period; // Preserve the schedule, skip missed releases.
     return 1u;
+}
+
+void fsm_estop_interrupt(void) {
+    System_EStopInterrupt();
+    if (System_EStopLatched()) {
+        fsm_t.faults |= FAULT_ESTOP;
+        Servo_SetPulse(SERVO_NEUTRAL_US);
+    }
+}
+
+static void latch_faults(uint8_t causes) {
+    uint8_t enabled = INTCONbits.GIEH;
+    INTCONbits.GIEH = 0u;
+    fsm_t.faults |= causes;
+    if (fsm_t.faults) {
+        Motor_Stop();
+        Servo_SetPulse(SERVO_NEUTRAL_US);
+    }
+    INTCONbits.GIEH = enabled;
 }
 
 static uint32_t elapsed_us(uint32_t start_ms, uint16_t start_us) {
@@ -119,8 +139,9 @@ static void process_buttons(uint32_t tick, uint8_t *arm, uint8_t *ack) {
     }
 }
 
-static void process_commands(uint32_t tick) {
+static uint8_t process_commands(uint32_t tick) {
     uint8_t byte;
+    uint8_t remote_stop = 0u;
     for (uint8_t count = 0u; count < 8u && UART_Read(&byte); ++count) {
         switch (byte) {
         case 'H':
@@ -128,7 +149,8 @@ static void process_commands(uint32_t tick) {
             fsm_t.heartbeat_ms = tick;
             break;
         case 'X':
-            fsm_t.faults |= FAULT_REMOTE;
+            latch_faults(FAULT_REMOTE);
+            remote_stop = 1u;
             break;
         case 'Z':
             (void)Altimeter_Rezero(fsm_t.current_state == STATE_DISARMED);
@@ -145,6 +167,7 @@ static void process_commands(uint32_t tick) {
             break;
         }
     }
+    return remote_stop;
 }
 
 static uint16_t feedforward(uint16_t target) {
@@ -164,8 +187,11 @@ static uint16_t feedforward(uint16_t target) {
 
 static void update_speed(uint32_t tick) {
     Encoder_Update(tick); // Also measure speed in DUTY mode for calibration
-    fsm_t.rpm_target =
-        (uint16_t)((uint32_t)fsm_t.adc.throttle * SPEED_MAX_RPM / 100u);
+    fsm_t.rpm_target = 0u;
+    if (fsm_t.adc.valid && fsm_t.adc.throttle >= 5u) {
+        fsm_t.rpm_target =
+            (uint16_t)((uint32_t)fsm_t.adc.throttle * SPEED_MAX_RPM / 100u);
+    }
     fsm_t.rpm_duty_x10 = 0u;
     if (fsm_t.current_state != STATE_ARMED || !fsm_t.rpm_mode ||
         !fsm_t.adc.valid || fsm_t.adc.throttle < 5u || !Encoder_Configured()) {
@@ -302,24 +328,26 @@ static void try_arm(uint32_t tick) {
     }
 }
 
-static void handle_fault(uint32_t tick, uint8_t ack) {
+static void handle_fault(uint32_t tick, uint8_t ack, uint8_t previous_faults) {
     if (ack && fsm_t.adc.valid && fsm_t.adc.throttle < 5u &&
         !Button_IsPressed(BUTTON_ARM) && PORTBbits.RB0 &&
-        !Button_IsPressed(BUTTON_ESTOP) && !active_faults(tick) &&
-        System_ClearEStop()) {
-        fsm_t.faults = 0u;
-        fsm_t.current_state = STATE_DISARMED;
-        fsm_t.arm_released = 0u;
-        fsm_t.rpm_duty_x10 = 0u;
+        !Button_IsPressed(BUTTON_ESTOP) && !active_faults(tick)) {
+        uint8_t enabled = INTCONbits.GIEH;
+        INTCONbits.GIEH = 0u;
+        if (fsm_t.faults == previous_faults && System_ClearEStop()) {
+            fsm_t.faults = 0u;
+            fsm_t.current_state = STATE_DISARMED;
+            fsm_t.arm_released = 0u;
+            fsm_t.rpm_duty_x10 = 0u;
+        }
+        INTCONbits.GIEH = enabled;
     }
 }
 
 static void commit_outputs(void) {
     uint16_t duty = 0u, pulse = SERVO_NEUTRAL_US;
     if (fsm_t.current_state == STATE_ARMED && fsm_t.adc.valid) {
-        pulse =
-            (uint16_t)(SERVO_MIN_US + (uint32_t)fsm_t.adc.throttle *
-                                          (SERVO_MAX_US - SERVO_MIN_US) / 100u);
+        pulse = (uint16_t)(1000u + (uint16_t)fsm_t.adc.throttle * 10u);
         if (fsm_t.adc.throttle >= 5u) {
             duty = fsm_t.rpm_mode ? fsm_t.rpm_duty_x10
                                   : (uint16_t)((uint32_t)fsm_t.adc.throttle *
@@ -344,15 +372,16 @@ static void commit_outputs(void) {
 static void run_safety_task(uint32_t tick) {
     uint8_t arm, ack;
     uint8_t already_faulted = fsm_t.current_state == STATE_FAULT;
+    uint8_t previous_faults = fsm_t.faults;
     LATAbits.LATA4 = 1u;
-    process_commands(tick);
+    uint8_t remote_stop = process_commands(tick);
     process_buttons(tick, &arm, &ack);
 
     if (System_EStopLatched()) {
-        fsm_t.faults |= FAULT_ESTOP;
+        latch_faults(FAULT_ESTOP);
     }
 
-    fsm_t.faults |= active_faults(tick);
+    latch_faults(active_faults(tick));
 
     if (fsm_t.faults) {
         fsm_t.current_state = STATE_FAULT;
@@ -366,6 +395,8 @@ static void run_safety_task(uint32_t tick) {
         break;
     case STATE_ARMED:
         if (arm) {
+            Motor_Stop();
+            Servo_SetPulse(SERVO_NEUTRAL_US);
             fsm_t.current_state = STATE_DISARMED;
             fsm_t.arm_released = 0u;
             fsm_t.rpm_duty_x10 = 0u;
@@ -376,8 +407,8 @@ static void run_safety_task(uint32_t tick) {
             try_arm(tick);
         }
         // ACK on same pass as a new fault cannot consume fault
-        if (already_faulted) {
-            handle_fault(tick, ack);
+        if (already_faulted && !remote_stop) {
+            handle_fault(tick, ack, previous_faults);
         }
         break;
     }
