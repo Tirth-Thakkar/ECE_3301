@@ -88,6 +88,10 @@ uint8_t UART_Read(uint8_t *byte) {
 
 uint16_t UART_Drops(void) { return dropped_rows; }
 
+uint8_t UART_TxFree(void) { return (uint8_t)(tx_tail - tx_head - 1u); }
+
+void UART_RecordDrop(void) { ++dropped_rows; }
+
 void UART_Send(char c) { (void)UART_Queue(&c, 1u); }
 
 void UART_String(const char *text) {

@@ -5,6 +5,31 @@
 static LCDPage previous_page = PAGE_COUNT;
 static uint8_t row;
 
+static const char *fault_name(uint8_t faults) {
+    if (faults & 0x01u) {
+        return "ESTOP";
+    }
+    if (faults & 0x02u) {
+        return "REMOTE";
+    }
+    if (faults & 0x04u) {
+        return "BATTERY";
+    }
+    if (faults & 0x08u) {
+        return "HOST";
+    }
+    if (faults & 0x10u) {
+        return "IMU";
+    }
+    if (faults & 0x20u) {
+        return "BARO";
+    }
+    if (faults & 0x40u) {
+        return "ENCODER";
+    }
+    return "UNKNOWN";
+}
+
 static void status_line(char *line, uint8_t which, const DashboardData *data) {
     const char *state = data->state == 'F' ? "FAULT" :
                         data->state == 'A' ? "ARMED" : "DISARM";
@@ -13,10 +38,12 @@ static void status_line(char *line, uint8_t which, const DashboardData *data) {
             snprintf(line, 17u, "%s %s %3u%c", state,
                      data->rpm_mode ? "RPM" : "DUTY",
                      (unsigned int)data->adc->battery,
-                     data->low_battery ? 'L' : 'N');
+                     data->battery_level);
         } else {
             snprintf(line, 17u, "%s BATT ----", state);
         }
+    } else if (data->state == 'F') {
+        snprintf(line, 17u, "FLT %s ACK?", fault_name(data->faults));
     } else if (data->adc->valid) {
         snprintf(line, 17u, "F%02X T%3u%% HB%c", (unsigned int)data->faults,
                  (unsigned int)data->adc->throttle, data->host_ok ? '+' : '-');
@@ -48,14 +75,14 @@ static void baro_line(char *line, uint8_t which, uint32_t tick) {
     }
 }
 
-static void imu_line(char *line, uint8_t which, uint32_t tick) {
+static void imu_line(char *line, uint8_t which, const DashboardData *data, uint32_t tick) {
     const MotionData *motion = MotionSensor_Data();
     if (!MotionSensor_IsFresh(tick)) {
         snprintf(line, 17u, which ? "Z ---- mg" : "X ---- Y ----");
     } else if (!which) {
         snprintf(line, 17u, "X%+5d Y%+5d", (int)motion->ax, (int)motion->ay);
     } else {
-        snprintf(line, 17u, "Z%+5d mg", (int)motion->az);
+        snprintf(line, 17u, "Z%+5d T%+4d", (int)motion->az, (int)data->tilt_deg);
     }
 }
 
@@ -71,19 +98,24 @@ void Dashboard_Update(LCDPage page, const DashboardData *data, uint32_t tick) {
         break;
     case PAGE_MOTOR:
         if (!row) {
-            snprintf(line, sizeof line, "CMD %3u.%u%% %s",
-                     (unsigned int)(data->motor_request_x10 / 10u),
-                     (unsigned int)(data->motor_request_x10 % 10u),
-                     data->rpm_mode ? "RPM" : "DUTY");
+            if (data->rpm_valid) {
+                uint16_t rpm = data->rpm > 9999u ? 9999u : (uint16_t)data->rpm;
+                snprintf(line, sizeof line, "T%4u R%4u RPM",
+                         (unsigned int)data->rpm_target, (unsigned int)rpm);
+            } else {
+                snprintf(line, sizeof line, "T%4u R --- RPM", (unsigned int)data->rpm_target);
+            }
         } else {
-            snprintf(line, sizeof line, "SERVO NOT READY");
+            snprintf(line, sizeof line, "D%3u.%u%% S%4u us",
+                     (unsigned int)(data->duty_x10 / 10u),
+                     (unsigned int)(data->duty_x10 % 10u), (unsigned int)data->servo_us);
         }
         break;
     case PAGE_BARO:
         baro_line(line, row, tick);
         break;
     case PAGE_IMU:
-        imu_line(line, row, tick);
+        imu_line(line, row, data, tick);
         break;
     default:
         return;

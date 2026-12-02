@@ -5,6 +5,7 @@
 
 typedef struct {
     uint8_t ready;
+    uint8_t fault;
     int16_t ax;
     int16_t ay;
     int16_t az;

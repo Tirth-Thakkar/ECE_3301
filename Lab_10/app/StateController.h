@@ -3,15 +3,39 @@
 
 #include "ADC.h"
 
-typedef enum { FLIGHT_VIEW, ENGINEER_VIEW } ViewState;
+#define FIRMWARE_VERSION "lab10-0.2"
+#define SPEED_MAX_RPM 150u
+#define SPEED_KP_X1000 0L
+
+typedef enum { STATE_DISARMED, STATE_ARMED, STATE_FAULT } State;
+
+enum {
+    FAULT_ESTOP = 0x01u,
+    FAULT_REMOTE = 0x02u,
+    FAULT_BATTERY = 0x04u,
+    FAULT_HOST = 0x08u,
+    FAULT_IMU = 0x10u,
+    FAULT_BARO = 0x20u,
+    FAULT_ENCODER = 0x40u
+};
 
 typedef struct {
-    ViewState current_state;
-    uint8_t averaging;
-    ADCBlock adc;
+    State current_state;
+    uint8_t page;
+    uint8_t rpm_mode;
+    uint8_t low_battery;
+    uint8_t faults;
+    uint8_t host_seen;
+    uint8_t arm_released;
+    uint8_t critical_samples;
+    uint16_t rpm_duty_x10;
+    uint16_t rpm_target;
+    int16_t tilt_deg;
+    uint32_t heartbeat_ms;
+    ADCData adc;
 } StateController;
 
 void fsm_init(void);
-void fsm_run(uint32_t tick, uint8_t tasks);
+void fsm_run(uint32_t tick);
 
 #endif

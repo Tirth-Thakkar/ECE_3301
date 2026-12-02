@@ -2,16 +2,22 @@
 #include <xc.h>
 
 static volatile uint32_t ticks;
+static volatile uint32_t tick_copy[2];
+static volatile uint8_t tick_slot;
 static volatile uint8_t estop_latched;
+static uint8_t reset_flags, stack_flags;
 
 void System_Init(void) {
+    reset_flags = RCON;
+    stack_flags = STKPTR;
     INTCONbits.GIEH = 0u;
     INTCONbits.GIEL = 0u;
     RCONbits.IPEN = 1u;
     OSCCONbits.IRCF = 7u;
     OSCCONbits.SCS = 2u;
     OSCTUNEbits.PLLEN = 0u;
-    WDTCONbits.SWDTEN = 0u; // Enable only after the Part C supervisor is ready.
+    WDTCONbits.SWDTEN = 0u; // Blocking startup completes before enabling WDT
+    RCON |= 0x13u; // Acknowledge POR/BOR/RESET-instruction flags for the next reset
 
     // Preload safe levels before enabling outputs. PORTD belongs to I2C/LCD.
     CCP1CON = 0u;
@@ -51,7 +57,7 @@ void System_Init(void) {
     PIE1bits.TMR1IE = 0u;
     T1CONbits.TMR1ON = 1u;
 
-    // Timer2 and Timer3 remain available to the empty actuator modules.
+    // Motor/Servo/Encoder take ownership after the safe system initialization
     T2CON = 0u;
     T3CON = 0u;
     PIE1bits.TMR2IE = 0u;
@@ -68,6 +74,8 @@ void System_Init(void) {
     INTCON3bits.INT1IE = 1u;
     estop_latched = !PORTBbits.RB1;
     ticks = 0u;
+    tick_copy[0] = tick_copy[1] = 0u;
+    tick_slot = 0u;
 }
 
 void System_StartTimer(void) {
@@ -84,6 +92,9 @@ void System_TimerInterrupt(void) {
     TMR0L = 6u; // Verify the real tick, including ISR latency, on the scope.
     INTCONbits.TMR0IF = 0u;
     ++ticks;
+    uint8_t next = (uint8_t)(tick_slot ^ 1u);
+    tick_copy[next] = ticks;
+    tick_slot = next; 
 }
 
 void System_EStopInterrupt(void) {
@@ -114,7 +125,7 @@ uint32_t System_ReadTicks(void) {
     uint32_t now;
 
     INTCONbits.GIEL = 0u;
-    now = ticks;
+    now = tick_copy[tick_slot];
     INTCONbits.GIEL = enabled;
     return now;
 }
@@ -123,3 +134,29 @@ uint16_t System_TimeUs(void) {
     uint8_t low = TMR1L; // Reading low latches high when T1RD16 is set.
     return (uint16_t)(((uint16_t)TMR1H << 8) | low);
 }
+
+const char *System_ResetCause(void) {
+    if (!(reset_flags & 0x02u)) {
+        return "POR";
+    }
+    if (!(reset_flags & 0x01u)) {
+        return "BOR";
+    }
+    if (!(reset_flags & 0x10u)) {
+        return "RESET";
+    }
+    if (!(reset_flags & 0x08u)) {
+        return "WDT";
+    }
+    if (stack_flags & 0xc0u) {
+        return "STACK";
+    }
+    return "MCLR";
+}
+
+void System_EnableWatchdog(void) {
+    CLRWDT();
+    WDTCONbits.SWDTEN = 1u;
+}
+
+void System_ClearWatchdog(void) { CLRWDT(); }

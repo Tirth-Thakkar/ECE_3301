@@ -23,7 +23,7 @@ def heartbeat():
         time.sleep(0.25)
 
 def keyboard():
-    cmds = {"x": b"X", "z": b"Z", "?": b"?"}
+    cmds = {"x": b"X", "z": b"Z", "?": b"?", "!": b"!"}
     for line in sys.stdin:
         c = line.strip().lower()
         if c == "p":

@@ -49,7 +49,7 @@ static void reset_reference(void) {
 static void start_sensor(uint32_t tick) {
     I2C_Init();
     if (BMP280_Init()) {
-        // A recovered connection must not silently establish a new altitude zero.
+        // Recovered connection != new altitude zero
         flight.status = flight.baseline_valid ? RUNNING : CALIBRATING;
     } else {
         flight.status = SENSOR_FAULT;
@@ -82,7 +82,7 @@ static void calibrate_reference(void) {
         maximum_pa = flight.pressure_pa;
     }
 
-    /* Sum offsets to preserve float precision near 100000 Pa. */
+    // Sum offsets to preserve float precision near 100000 Pa.
     pressure_sum += flight.pressure_pa - first_pa;
     if (flight.pressure_pa < minimum_pa) {
         minimum_pa = flight.pressure_pa;
@@ -127,8 +127,11 @@ void Altimeter_Sample(uint32_t tick, uint8_t disarmed) {
         }
         break;
     case CALIBRATING:
-        if (disarmed && read_sample(tick)) {
-            calibrate_reference();
+        if (read_sample(tick)) {
+            // Keep health data fresh during FAULT, establish zero in DISARMED
+            if (disarmed) {
+                calibrate_reference();
+            }
         }
         break;
     case RUNNING:

@@ -47,8 +47,7 @@ static uint8_t identify(void) {
     uint8_t id;
 
     return select_bank(ICM20948_BANK_0) &&
-           read_registers(ICM20948_WHO_AM_I, &id, 1u) &&
-           id == ICM20948_ID;
+           read_registers(ICM20948_WHO_AM_I, &id, 1u) && id == ICM20948_ID;
 }
 
 uint8_t ICM20948_Reset(void) {
@@ -68,8 +67,8 @@ uint8_t ICM20948_Reset(void) {
 static uint8_t write_checked(uint8_t reg, uint8_t value) {
     uint8_t readback;
 
-    return write_register(reg, value) &&
-           read_registers(reg, &readback, 1u) && readback == value;
+    return write_register(reg, value) && read_registers(reg, &readback, 1u) &&
+           readback == value;
 }
 
 uint8_t ICM20948_Configure(void) {
@@ -83,13 +82,13 @@ uint8_t ICM20948_Configure(void) {
         return 0u;
     }
 
-    // Wake into continuous sampling with only the accelerometer enabled.
+    // Wake into continuous sampling with only the accelerometer enabled
     if (!write_checked(ICM20948_PWR_MGMT_1, CLOCK_AUTO) ||
         !write_checked(ICM20948_PWR_MGMT_2, ACCEL_ONLY)) {
         return 0u;
     }
 
-    // DS-000189 section 14.8: wait >=22 us after disabling the gyro over SPI.
+    // Wait >=22 us after disabling the gyro over SPI
     __delay_us(25);
     if (!select_bank(ICM20948_BANK_2) ||
         !write_checked(ICM20948_ACCEL_SMPLRT_DIV_1, 0u) ||
@@ -122,7 +121,7 @@ static int16_t decode_milligravity(uint8_t high, uint8_t low) {
 uint8_t ICM20948_ReadAccel(int16_t *ax, int16_t *ay, int16_t *az) {
     uint8_t bytes[6];
 
-    // SPI has no ACK: validate identity so an unplugged IMU is a failed sample.
+    // SPI has no ACK: validate identity --> unplugged IMU is a failed sample
     if (!configured || !ax || !ay || !az || !identify() ||
         !read_registers(ICM20948_ACCEL_XOUT_H, bytes, sizeof bytes)) {
         return 0u;

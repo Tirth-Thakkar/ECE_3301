@@ -12,8 +12,13 @@ typedef struct {
     uint8_t rpm_mode;
     uint8_t faults;
     uint8_t host_ok;
-    uint8_t low_battery;
-    uint16_t motor_request_x10;
+    char battery_level;
+    uint16_t duty_x10;
+    uint16_t servo_us;
+    uint16_t rpm_target;
+    uint32_t rpm;
+    uint8_t rpm_valid;
+    int16_t tilt_deg;
     const ADCData *adc;
 } DashboardData;
 

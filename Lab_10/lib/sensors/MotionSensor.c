@@ -23,6 +23,7 @@ static void enter_state(MotionState next, uint32_t tick) {
     state = next;
     state_started_ms = tick;
     motion.ready = 0u;
+    motion.fault = next == IMU_FAULT;
 }
 
 static void reset_sensor(uint32_t tick) {
@@ -36,6 +37,7 @@ static void reset_sensor(uint32_t tick) {
 static void read_acceleration(uint32_t tick) {
     if (ICM20948_ReadAccel(&motion.ax, &motion.ay, &motion.az)) {
         motion.ready = 1u;
+        motion.fault = 0u;
         motion.last_good_ms = tick;
         state = IMU_RUNNING;
     } else {
@@ -55,7 +57,6 @@ void MotionSensor_Init(uint32_t tick) {
 void MotionSensor_Sample(uint32_t tick) {
     uint32_t elapsed = (uint32_t)(tick - state_started_ms);
 
-    /* Use the existing tick for every hardware wait, including retries. */
     switch (state) {
     case IMU_POWERUP:
         if (elapsed >= POWERUP_WAIT_MS) {
