@@ -29,6 +29,10 @@ add_library(I2C OBJECT
     src/I2C.c
 )
 
+add_library(IMUSPI OBJECT
+    src/IMUSPI.c
+)
+
 add_library(ICM20948 OBJECT
     src/ICM20948.c
 )
@@ -75,6 +79,7 @@ target_sources(Lab9_Part3_app PRIVATE
     $<TARGET_OBJECTS:Altimeter>
     $<TARGET_OBJECTS:MotionSensor>
     $<TARGET_OBJECTS:ICM20948>
+    $<TARGET_OBJECTS:IMUSPI>
     $<TARGET_OBJECTS:BMP280>
     $<TARGET_OBJECTS:I2C>
     $<TARGET_OBJECTS:Button>

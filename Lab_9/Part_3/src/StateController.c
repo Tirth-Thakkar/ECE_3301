@@ -6,6 +6,7 @@
 #include "../include/Dashboard.h"
 #include "../include/MotionSensor.h"
 #include "../include/System.h"
+#include "../include/IMUSPI.h"
 
 static StateController fsm_t;
 
@@ -61,6 +62,7 @@ void fsm_init(void) {
     Indicators_Init();
     LCD_Init();
     ADC_Init();
+    IMUSPI_Init();
     Altimeter_Init(0u);
     MotionSensor_Init(0u);
     update_display(0u);

@@ -135,7 +135,7 @@ void Dashboard_Motion(const MotionData *motion) {
 
     if (!motion->ready) {
         LCD_PrintLine(0u, "ICM20948 FAULT");
-        LCD_PrintLine(1u, "CHECK I2C / CS");
+        LCD_PrintLine(1u, "CHECK SPI / CS");
         return;
     }
     snprintf(top, sizeof top, "X:%+5d Y:%+5d", (int)motion->ax,

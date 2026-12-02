@@ -26,6 +26,7 @@ void ADC_Configure(ADCChannel channel, ADCClock clock,
     }
     ADCON2 = (uint8_t)(0x80u | acquisition_bits | (uint8_t)clock);
     PIR1bits.ADIF = 0u;
+    __delay_us(20); /* settle once after switching AN0/AN1 */
 }
 
 uint16_t ADC_Read(void) {
@@ -35,7 +36,6 @@ uint16_t ADC_Read(void) {
     while (ADCON0bits.GO_nDONE) {
     }
     value = (uint16_t)(((uint16_t)ADRESH << 8) | ADRESL);
-    __delay_us(4); // 2 TAD recovery at the normal FOSC/32 clock.
     PIR1bits.ADIF = 0u;
     return value;
 }
@@ -50,7 +50,6 @@ uint16_t ADC_ReadBurst(uint16_t samples[ADC_BURST_SAMPLES]) {
         while (ADCON0bits.GO_nDONE) {
         }
         samples[sample] = (uint16_t)(((uint16_t)ADRESH << 8) | ADRESL);
-        __delay_us(4);
     }
     PIR1bits.ADIF = 0u;
 
