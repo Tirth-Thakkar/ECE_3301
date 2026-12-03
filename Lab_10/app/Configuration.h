@@ -45,7 +45,7 @@
 // CONFIG4L
 #pragma config STVREN = ON // Stack Full/Underflow Reset Enable bit (Stack
                            // full/underflow will cause Reset)
-#pragma config LVP = OFF // Free RB5/PGM for IMU chip select
+#pragma config LVP = ON // Required by the onboard PKOB4 programmer
 #pragma config XINST =                                                         \
     OFF // Extended Instruction Set Enable bit (Instruction set extension and
         // Indexed Addressing mode disabled (Legacy mode))

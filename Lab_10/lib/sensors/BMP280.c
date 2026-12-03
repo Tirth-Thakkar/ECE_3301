@@ -8,6 +8,7 @@ static struct {
     int16_t t2, t3, p2, p3, p4, p5, p6, p7, p8, p9;
 } calibration;
 static int initialized;
+static BMP280Diagnostic diagnostic = {0xffu, "STARTING"};
 
 static uint16_t read_u16(const uint8_t *bytes) {
     return (uint16_t)((uint16_t)bytes[0] |
@@ -24,16 +25,25 @@ static int32_t read_u20(const uint8_t *bytes) {
 int BMP280_Init(void) {
     uint8_t id, status, bytes[BMP280_CALIBRATION_BYTES];
     initialized = 0;
-    if (!I2C_ReadRegisters(BMP280_ADDRESS, BMP280_ID_REG, &id, 1u) ||
-        (id != BMP280_CHIP_ID && id != BME280_CHIP_ID) ||
-        !I2C_WriteRegister(BMP280_ADDRESS, BMP280_RESET_REG,
-                           BMP280_RESET_COMMAND)) {
+    diagnostic.id = 0xffu;
+    diagnostic.error = "ID_READ";
+    if (!I2C_ReadRegisters(BMP280_ADDRESS, BMP280_ID_REG, &id, 1u)) {
+        return 0;
+    }
+    diagnostic.id = id;
+    diagnostic.error = "CHIP_ID";
+    if (id != BMP280_CHIP_ID && id != BME280_CHIP_ID) {
+        return 0;
+    }
+    diagnostic.error = "RESET_WRITE";
+    if (!I2C_WriteRegister(BMP280_ADDRESS, BMP280_RESET_REG, BMP280_RESET_COMMAND)) {
         return 0;
     }
     __delay_ms(BMP280_RESET_DELAY_MS);
 
     uint16_t nvm_started = System_TimeUs();
     while (1) {
+        diagnostic.error = "STATUS_READ";
         if (!I2C_ReadRegisters(BMP280_ADDRESS, BMP280_STATUS_REG, &status,
                                1u)) {
             return 0;
@@ -42,10 +52,12 @@ int BMP280_Init(void) {
             break;
         }
         if ((uint16_t)(System_TimeUs() - nvm_started) >= 2000u) {
+            diagnostic.error = "NVM_BUSY";
             return 0;
         }
         __delay_us(BMP280_NVM_POLL_US);
     }
+    diagnostic.error = "CAL_READ";
     if (!I2C_ReadRegisters(BMP280_ADDRESS, BMP280_CALIBRATION_REG, bytes,
                            sizeof bytes)) {
         return 0;
@@ -66,14 +78,19 @@ int BMP280_Init(void) {
 
     if (!calibration.t1 || calibration.t1 == BMP280_INVALID_COEFFICIENT ||
         !calibration.p1 || calibration.p1 == BMP280_INVALID_COEFFICIENT) {
+        diagnostic.error = "CAL_DATA";
         return 0;
     }
 
     // Set config while asleep, then enable T x2 / P x16 in normal mode.
+    diagnostic.error = "CONFIG_WRITE";
     initialized = I2C_WriteRegister(BMP280_ADDRESS, BMP280_CONFIG_REG,
                                     BMP280_CONFIG_VALUE) &&
                   I2C_WriteRegister(BMP280_ADDRESS, BMP280_CTRL_MEAS_REG,
                                     BMP280_CTRL_MEAS_VALUE);
+    if (initialized) {
+        diagnostic.error = "OK";
+    }
     return initialized;
 }
 
@@ -115,14 +132,18 @@ static uint32_t compensate_pressure(int32_t raw, int32_t fine) {
 
 int BMP280_ReadSample(BMP280Sample *sample) {
     uint8_t bytes[BMP280_SAMPLE_BYTES];
-    if (!initialized || !sample ||
-        !I2C_ReadRegisters(BMP280_ADDRESS, BMP280_DATA_REG, bytes,
+    if (!initialized || !sample) {
+        return 0;
+    }
+    diagnostic.error = "SAMPLE_READ";
+    if (!I2C_ReadRegisters(BMP280_ADDRESS, BMP280_DATA_REG, bytes,
                            sizeof bytes)) {
         return 0;
     }
     int32_t raw_pressure = read_u20(bytes);
     int32_t raw_temperature = read_u20(bytes + BMP280_TEMPERATURE_OFFSET);
     if (raw_pressure == 0x80000L || raw_temperature == 0x80000L) {
+        diagnostic.error = "RAW_DATA";
         return 0;
     }
     int32_t t_fine;
@@ -131,6 +152,7 @@ int BMP280_ReadSample(BMP280Sample *sample) {
         (float)compensate_temperature(raw_temperature, &t_fine) / 100.0f;
     if (result.temperature_c < BMP280_TEMPERATURE_MIN_C ||
         result.temperature_c > BMP280_TEMPERATURE_MAX_C) {
+        diagnostic.error = "TEMP_RANGE";
         return 0;
     }
     result.pressure_pa = (float)compensate_pressure(raw_pressure, t_fine);
@@ -138,8 +160,12 @@ int BMP280_ReadSample(BMP280Sample *sample) {
           result.pressure_pa <= BMP280_PRESSURE_MAX_PA &&
           result.temperature_c >= BMP280_TEMPERATURE_MIN_C &&
           result.temperature_c <= BMP280_TEMPERATURE_MAX_C)) {
+        diagnostic.error = "RANGE";
         return 0;
     }
     *sample = result;
+    diagnostic.error = "OK";
     return 1;
 }
+
+const BMP280Diagnostic *BMP280_Diagnostic(void) { return &diagnostic; }

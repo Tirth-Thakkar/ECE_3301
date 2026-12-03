@@ -1,4 +1,5 @@
 #include "System.h"
+#include "Indicators.h"
 #include <xc.h>
 
 static volatile uint32_t ticks;
@@ -24,7 +25,7 @@ void System_Init(void) {
     LATCbits.LATC2 = 0u;
     LATCbits.LATC0 = 0u;
     LATBbits.LATB5 = 1u;
-    LATEbits.LATE0 = 0u;
+    LATEbits.LATE0 = !BUZZER_ACTIVE_HIGH;
     LATEbits.LATE1 = 0u;
     LATEbits.LATE2 = 0u;
     LATAbits.LATA4 = 0u;
@@ -37,6 +38,8 @@ void System_Init(void) {
     TRISAbits.TRISA1 = 1u;
     TRISAbits.TRISA4 = 0u;
     TRISB |= 0x1fu; // RB0-RB3 buttons, RB4 encoder B.
+    WPUB |= 0x0fu; // Bias buttons before the first E-STOP sample.
+    INTCON2bits.RBPU = 0u;
     TRISBbits.TRISB5 = 0u;
     TRISCbits.TRISC0 = 0u;
     TRISCbits.TRISC1 = 1u;
@@ -74,6 +77,7 @@ void System_Init(void) {
     INTCON3bits.INT1IP = 1u;
     INTCON3bits.INT1IF = 0u;
     INTCON3bits.INT1IE = 1u;
+    __delay_us(10);
     estop_latched = !PORTBbits.RB1;
     ticks = 0u;
     tick_copy[0] = tick_copy[1] = 0u;

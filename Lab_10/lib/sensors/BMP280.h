@@ -1,6 +1,8 @@
 #ifndef BMP280_H
 #define BMP280_H
 
+#include <stdint.h>
+
 #define BMP280_ADDRESS 0x76u
 #define BMP280_ID_REG 0xd0u
 #define BMP280_CHIP_ID 0x58u
@@ -71,7 +73,13 @@ typedef struct {
   float temperature_c;
 } BMP280Sample;
 
+typedef struct {
+  uint8_t id;
+  const char *error;
+} BMP280Diagnostic;
+
 int BMP280_Init(void);
 int BMP280_ReadSample(BMP280Sample *sample);
+const BMP280Diagnostic *BMP280_Diagnostic(void);
 
 #endif

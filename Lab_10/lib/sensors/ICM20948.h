@@ -20,8 +20,15 @@
 #define ICM20948_ACCEL_SMPLRT_DIV_2 0x11u
 #define ICM20948_ACCEL_CONFIG 0x14u
 
+typedef struct {
+    uint8_t id, reg, expected, actual;
+    const char *error;
+} ICM20948Diagnostic;
+
 uint8_t ICM20948_Reset(void);
+uint8_t ICM20948_Wake(void);
 uint8_t ICM20948_Configure(void);
 uint8_t ICM20948_ReadAccel(int16_t *ax, int16_t *ay, int16_t *az);
+const ICM20948Diagnostic *ICM20948_Diagnostic(void);
 
 #endif

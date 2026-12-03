@@ -5,11 +5,13 @@
 #define SENSOR_RETRY_MS 1000u
 #define POWERUP_WAIT_MS 100u
 #define RESET_WAIT_MS 100u
+#define WAKE_WAIT_MS 20u
 #define ACCEL_STARTUP_MS 50u
 
 typedef enum {
     IMU_POWERUP,
     IMU_RESETTING,
+    IMU_WAKING,
     IMU_STARTING,
     IMU_RUNNING,
     IMU_FAULT
@@ -65,6 +67,15 @@ void MotionSensor_Sample(uint32_t tick) {
         break;
     case IMU_RESETTING:
         if (elapsed >= RESET_WAIT_MS) {
+            if (ICM20948_Wake()) {
+                enter_state(IMU_WAKING, tick);
+            } else {
+                enter_state(IMU_FAULT, tick);
+            }
+        }
+        break;
+    case IMU_WAKING:
+        if (elapsed >= WAKE_WAIT_MS) {
             if (ICM20948_Configure()) {
                 enter_state(IMU_STARTING, tick);
             } else {

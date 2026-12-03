@@ -3,9 +3,9 @@
 
 #include "ADC.h"
 
-#define FIRMWARE_VERSION "lab10-0.2"
+#define FIRMWARE_VERSION "lab10-0.6"
 #define SPEED_MAX_RPM 150u
-#define SPEED_KP_X1000 0L
+#define SPEED_KP_X1000 100L
 
 typedef enum { STATE_DISARMED, STATE_ARMED, STATE_FAULT } State;
 

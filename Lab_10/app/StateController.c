@@ -1,8 +1,11 @@
 #include "StateController.h"
 #include "Altimeter.h"
+#include "BMP280.h"
 #include "Button.h"
 #include "Dashboard.h"
 #include "Encoder.h"
+#include "I2C.h"
+#include "ICM20948.h"
 #include "Indicators.h"
 #include "LCD.h"
 #include "MotionSensor.h"
@@ -41,12 +44,53 @@ typedef enum {
 } Task;
 static uint16_t worst_us[TASK_COUNT];
 
+static struct {
+    char line[192];
+    uint8_t stage, length;
+    uint8_t adc_valid, pressure_valid, altitude_valid, imu_valid, rpm_valid;
+    char state, battery_level;
+    uint8_t faults, rpm_mode, throttle, battery;
+    uint32_t tick, pressure_pa, rpm;
+    int32_t altitude_cm, raw_altitude_cm;
+    int16_t ax, ay, az;
+    uint16_t servo_us, duty_x10, rpm_target, drops;
+} telemetry;
+
+typedef enum {
+    REPORT_NONE,
+    REPORT_STATUS,
+    REPORT_IMU,
+    REPORT_BARO,
+    REPORT_TIMING
+} ReportKind;
+static struct {
+    char line[176];
+    ReportKind kind;
+    uint8_t step, length, ready;
+    union {
+        struct {
+            char state;
+            uint8_t faults, rpm_mode;
+            uint16_t edges;
+            int8_t direction;
+        } status;
+        ICM20948Diagnostic imu;
+        struct {
+            BMP280Diagnostic sensor;
+            I2CDiagnostic failure;
+            const char *error, *step;
+            uint8_t pins;
+        } baro;
+        uint16_t timing[TASK_COUNT];
+    } values;
+} report;
+
 typedef struct {
     uint16_t rpm, duty_x10;
 } SpeedPoint;
-static const SpeedPoint speed_table[] = {{0u, 0u},     {30u, 200u},
-                                         {60u, 400u},  {90u, 600u},
-                                         {120u, 800u}, {150u, 1000u}};
+static const SpeedPoint speed_table[] = {{0u, 0u},     {30u, 300u},
+                                         {60u, 475u},  {90u, 650u},
+                                         {120u, 825u}, {150u, 1000u}};
 
 static uint8_t due(uint32_t now, uint32_t *last, uint16_t period) {
     uint32_t elapsed = (uint32_t)(now - *last);
@@ -463,100 +507,305 @@ static uint8_t queue_formatted(const char *text, int length, uint8_t capacity) {
     return UART_Queue(text, (uint8_t)length);
 }
 
+static void flush_report(void) {
+    if (UART_TxFree() < report.length) {
+        return;
+    }
+    if (queue_formatted(report.line, report.length, sizeof report.line)) {
+        if (report.kind == REPORT_STATUS) {
+            status_requested = 2u;
+        } else if (report.kind == REPORT_IMU) {
+            status_requested = 3u;
+        } else if (report.kind == REPORT_BARO) {
+            status_requested = 0u;
+        }
+        report.kind = REPORT_NONE;
+        report.ready = 0u;
+    }
+}
+
+static void continue_report(void) {
+    if (report.ready) {
+        flush_report();
+        return;
+    }
+    char *destination = report.line + report.length;
+    uint8_t capacity = (uint8_t)(sizeof report.line - report.length);
+    int length;
+    uint8_t complete = 0u;
+
+    switch (report.kind) {
+    case REPORT_STATUS:
+        if (report.step == 0u) {
+            length = snprintf(destination, capacity,
+                              "#STATUS,%c,%02X,%s,FW=" FIRMWARE_VERSION ",",
+                              report.values.status.state,
+                              (unsigned int)report.values.status.faults,
+                              report.values.status.rpm_mode ? "RPM" : "DUTY");
+        } else if (report.step == 1u) {
+            length = snprintf(destination, capacity, "CPR=%lu,EDGES=%u,",
+                              (unsigned long)ENCODER_CPR,
+                              (unsigned int)report.values.status.edges);
+        } else {
+            length = snprintf(
+                destination, capacity, "DIR=%d,KP_X1000=%ld,FF=ESTIMATED\n",
+                (int)report.values.status.direction, (long)SPEED_KP_X1000);
+            complete = 1u;
+        }
+        break;
+    case REPORT_IMU:
+        if (report.step == 0u) {
+            length = snprintf(destination, capacity, "#IMU,ID=%02X,ERR=%s,",
+                              (unsigned int)report.values.imu.id,
+                              report.values.imu.error);
+        } else {
+            length =
+                snprintf(destination, capacity, "REG=%02X,WANT=%02X,GOT=%02X\n",
+                         (unsigned int)report.values.imu.reg,
+                         (unsigned int)report.values.imu.expected,
+                         (unsigned int)report.values.imu.actual);
+            complete = 1u;
+        }
+        break;
+    case REPORT_BARO:
+        if (report.step == 0u) {
+            length = snprintf(destination, capacity, "#BARO,ADDR=%02X,ID=%02X,",
+                              (unsigned int)BMP280_ADDRESS,
+                              (unsigned int)report.values.baro.sensor.id);
+        } else if (report.step == 1u) {
+            length =
+                snprintf(destination, capacity, "ERR=%s,I2C=%s,STEP=%s,",
+                         report.values.baro.sensor.error,
+                         report.values.baro.error, report.values.baro.step);
+        } else if (report.step == 2u) {
+            length =
+                snprintf(destination, capacity, "SCL=%u,SDA=%u,",
+                         (unsigned int)(report.values.baro.pins & 1u),
+                         (unsigned int)((report.values.baro.pins >> 1) & 1u));
+        } else if (report.step == 3u) {
+            length = snprintf(destination, capacity, "FAIL=%u,FP=%02X,C1=%02X,",
+                              (unsigned int)report.values.baro.failure.valid,
+                              (unsigned int)report.values.baro.failure.pins,
+                              (unsigned int)report.values.baro.failure.con1);
+        } else if (report.step == 4u) {
+            length = snprintf(destination, capacity, "C2=%02X,ST=%02X,IF=%02X,",
+                              (unsigned int)report.values.baro.failure.con2,
+                              (unsigned int)report.values.baro.failure.stat,
+                              (unsigned int)report.values.baro.failure.flags);
+        } else {
+            length =
+                snprintf(destination, capacity, "TR=%02X,AN=%02X,PM=%02X\n",
+                         (unsigned int)report.values.baro.failure.tris,
+                         (unsigned int)report.values.baro.failure.analog,
+                         (unsigned int)report.values.baro.failure.pmd);
+            complete = 1u;
+        }
+        break;
+    case REPORT_TIMING:
+        if (report.step == 0u) {
+            length = snprintf(destination, capacity,
+                              "#TIMING,WCET_US,SAFETY=%u,ADC=%u,",
+                              (unsigned int)report.values.timing[TASK_SAFETY],
+                              (unsigned int)report.values.timing[TASK_ADC]);
+        } else if (report.step == 1u) {
+            length = snprintf(destination, capacity, "IMU=%u,BARO=%u,",
+                              (unsigned int)report.values.timing[TASK_IMU],
+                              (unsigned int)report.values.timing[TASK_BARO]);
+        } else if (report.step == 2u) {
+            length = snprintf(destination, capacity, "SPEED=%u,UART=%u,",
+                              (unsigned int)report.values.timing[TASK_SPEED],
+                              (unsigned int)report.values.timing[TASK_UART]);
+        } else {
+            length = snprintf(destination, capacity, "LCD=%u\n",
+                              (unsigned int)report.values.timing[TASK_LCD]);
+            complete = 1u;
+        }
+        break;
+    default:
+        return;
+    }
+    if (length <= 0 || length >= capacity) {
+        UART_RecordDrop();
+        report.kind = REPORT_NONE;
+        report.ready = 0u;
+        status_requested = 0u;
+        return;
+    }
+    report.length += (uint8_t)length;
+    ++report.step;
+    if (complete) {
+        report.ready = 1u;
+        flush_report();
+    }
+}
+
 static void send_status(void) {
-    char line[176];
-    const EncoderData *encoder = Encoder_Data();
-    int length =
-        snprintf(line, sizeof line,
-                 "#STATUS,%c,%02X,%s,FW=%s,CPR=%lu,EDGES=%u,DIR=%d,KP_X1000=%"
-                 "ld,FF=EXAMPLE\n",
-                 state_code(), (unsigned int)fsm_t.faults,
-                 fsm_t.rpm_mode ? "RPM" : "DUTY", FIRMWARE_VERSION,
-                 (unsigned long)ENCODER_CPR, (unsigned int)encoder->edges,
-                 (int)encoder->direction, (long)SPEED_KP_X1000);
-    (void)queue_formatted(line, length, sizeof line);
-    status_requested = 0u;
+    if (report.kind != REPORT_NONE) {
+        return;
+    }
+    report.step = report.length = report.ready = 0u;
+    if (status_requested <= 1u) {
+        const EncoderData *encoder = Encoder_Data();
+        report.kind = REPORT_STATUS;
+        report.values.status.state = state_code();
+        report.values.status.faults = fsm_t.faults;
+        report.values.status.rpm_mode = fsm_t.rpm_mode;
+        report.values.status.edges = encoder->edges;
+        report.values.status.direction = encoder->direction;
+    } else if (status_requested == 2u) {
+        report.kind = REPORT_IMU;
+        report.values.imu = *ICM20948_Diagnostic();
+    } else {
+        report.kind = REPORT_BARO;
+        report.values.baro.sensor = *BMP280_Diagnostic();
+        report.values.baro.failure = *I2C_Diagnostic();
+        report.values.baro.error = I2C_LastError();
+        report.values.baro.step = I2C_LastStep();
+        report.values.baro.pins = PORTD & 0x03u;
+    }
+    continue_report();
 }
 
 static void send_telemetry(uint32_t tick) {
-    char line[192];
-    char thr[4], batt[4], pressure[12], altitude[12], ax[8], ay[8], az[8],
-        rpm[12];
     const FlightData *baro = Altimeter_Data();
     const MotionData *imu = MotionSensor_Data();
     const EncoderData *encoder = Encoder_Data();
 
-    if (fsm_t.adc.valid) {
-        snprintf(thr, sizeof thr, "%u", (unsigned int)fsm_t.adc.throttle);
-        snprintf(batt, sizeof batt, "%u", (unsigned int)fsm_t.adc.battery);
-    } else {
-        snprintf(thr, sizeof thr, "---");
-        snprintf(batt, sizeof batt, "---");
+    if (telemetry.stage) {
+        UART_RecordDrop();
+        return;
     }
 
-    if (baro_healthy(tick)) {
-        snprintf(pressure, sizeof pressure, "%lu",
-                 (unsigned long)baro->pressure_pa);
-    } else {
-        snprintf(pressure, sizeof pressure, "---");
+    // Snapshot once; format a few fields per pass so safety can run between
+    // them.
+    telemetry.tick = tick;
+    telemetry.state = state_code();
+    telemetry.faults = fsm_t.faults;
+    telemetry.rpm_mode = fsm_t.rpm_mode;
+    telemetry.adc_valid = fsm_t.adc.valid;
+    telemetry.throttle = fsm_t.adc.throttle;
+    telemetry.battery = fsm_t.adc.battery;
+    telemetry.battery_level = battery_level();
+    telemetry.pressure_valid = baro_healthy(tick);
+    telemetry.altitude_valid = Altimeter_IsFresh(tick);
+    telemetry.imu_valid = MotionSensor_IsFresh(tick);
+    telemetry.rpm_valid = encoder->rpm_valid;
+    telemetry.pressure_pa =
+        telemetry.pressure_valid ? (uint32_t)baro->pressure_pa : 0u;
+    if (telemetry.altitude_valid) {
+        telemetry.altitude_cm = (int32_t)(baro->altitude_m * 100.0f);
+        telemetry.raw_altitude_cm = (int32_t)(baro->raw_altitude_m * 100.0f);
     }
+    telemetry.ax = imu->ax;
+    telemetry.ay = imu->ay;
+    telemetry.az = imu->az;
+    telemetry.servo_us = Servo_CommandedPulse();
+    telemetry.duty_x10 = Motor_AppliedDuty();
+    telemetry.rpm_target = fsm_t.rpm_target;
+    telemetry.rpm = encoder->rpm;
+    telemetry.drops = UART_Drops();
+    telemetry.length = 0u;
+    telemetry.stage = 1u;
+}
 
-    if (Altimeter_IsFresh(tick)) {
-        snprintf(altitude, sizeof altitude, "%ld",
-                 (long)(baro->altitude_m * 100.0f));
-    } else {
-        snprintf(altitude, sizeof altitude, "---");
-    }
+static void continue_telemetry(void) {
+    char *destination = telemetry.line + telemetry.length;
+    uint8_t capacity = (uint8_t)(sizeof telemetry.line - telemetry.length);
+    int length;
 
-    if (MotionSensor_IsFresh(tick)) {
-        snprintf(ax, sizeof ax, "%d", (int)imu->ax);
-        snprintf(ay, sizeof ay, "%d", (int)imu->ay);
-        snprintf(az, sizeof az, "%d", (int)imu->az);
-    } else {
-        snprintf(ax, sizeof ax, "---");
-        snprintf(ay, sizeof ay, "---");
-        snprintf(az, sizeof az, "---");
-    }
-
-    if (encoder->rpm_valid) {
-        snprintf(rpm, sizeof rpm, "%lu", (unsigned long)encoder->rpm);
-    } else {
-        snprintf(rpm, sizeof rpm, "---");
-    }
-
-    int length = snprintf(
-        line, sizeof line,
-        "%lu,%c,%s,%02X,%s,%s,%c,%s,%s,%s,%s,%s,%u,%u,%u,%s,%u,%lu\n",
-        (unsigned long)tick, state_code(), fsm_t.rpm_mode ? "RPM" : "DUTY",
-        (unsigned int)fsm_t.faults, thr, batt, battery_level(), pressure,
-        altitude, ax, ay, az, (unsigned int)Servo_CommandedPulse(),
-        (unsigned int)Motor_AppliedDuty(), (unsigned int)fsm_t.rpm_target, rpm,
-        (unsigned int)UART_Drops(), (unsigned long)max_gap_us);
-
-    if (queue_formatted(line, length, sizeof line)) {
-        max_gap_us = 0u;
-    }
-
-    if (Altimeter_IsFresh(tick)) {
+    switch (telemetry.stage) {
+    case 1u:
+        length = snprintf(destination, capacity, "%lu,%c,%s,%02X,",
+                          (unsigned long)telemetry.tick, telemetry.state,
+                          telemetry.rpm_mode ? "RPM" : "DUTY",
+                          (unsigned int)telemetry.faults);
+        break;
+    case 2u:
+        if (telemetry.adc_valid) {
+            length = snprintf(destination, capacity, "%u,%u,%c,",
+                              (unsigned int)telemetry.throttle,
+                              (unsigned int)telemetry.battery,
+                              telemetry.battery_level);
+        } else {
+            length = snprintf(destination, capacity, "---,---,%c,",
+                              telemetry.battery_level);
+        }
+        break;
+    case 3u:
+        length = telemetry.pressure_valid
+                     ? snprintf(destination, capacity, "%lu,",
+                                (unsigned long)telemetry.pressure_pa)
+                     : snprintf(destination, capacity, "---,");
+        break;
+    case 4u:
+        length = telemetry.altitude_valid
+                     ? snprintf(destination, capacity, "%ld,",
+                                (long)telemetry.altitude_cm)
+                     : snprintf(destination, capacity, "---,");
+        break;
+    case 5u:
+        length = telemetry.imu_valid
+                     ? snprintf(destination, capacity, "%d,%d,%d,",
+                                (int)telemetry.ax, (int)telemetry.ay,
+                                (int)telemetry.az)
+                     : snprintf(destination, capacity, "---,---,---,");
+        break;
+    case 6u:
+        length = snprintf(destination, capacity, "%u,%u,%u,",
+                          (unsigned int)telemetry.servo_us,
+                          (unsigned int)telemetry.duty_x10,
+                          (unsigned int)telemetry.rpm_target);
+        break;
+    case 7u:
+        length = telemetry.rpm_valid ? snprintf(destination, capacity, "%lu,",
+                                                (unsigned long)telemetry.rpm)
+                                     : snprintf(destination, capacity, "---,");
+        break;
+    case 8u:
         length =
-            snprintf(line, sizeof line, "#ALT_RAW,%lu,%ld,%ld\n",
-                     (unsigned long)tick, (long)(baro->raw_altitude_m * 100.0f),
-                     (long)(baro->altitude_m * 100.0f));
-        (void)queue_formatted(line, length, sizeof line);
+            snprintf(destination, capacity, "%u,%lu\n",
+                     (unsigned int)telemetry.drops, (unsigned long)max_gap_us);
+        break;
+    case 9u:
+        length = snprintf(destination, capacity, "#ALT_RAW,%lu,%ld,%ld\n",
+                          (unsigned long)telemetry.tick,
+                          (long)telemetry.raw_altitude_cm,
+                          (long)telemetry.altitude_cm);
+        break;
+    default:
+        return;
+    }
+    if (length <= 0 || length >= capacity) {
+        UART_RecordDrop();
+        telemetry.stage = 0u;
+        return;
+    }
+    telemetry.length += (uint8_t)length;
+    if (telemetry.stage >= 8u) {
+        uint8_t queued = queue_formatted(telemetry.line, telemetry.length,
+                                         sizeof telemetry.line);
+        if (queued && telemetry.stage == 8u) {
+            max_gap_us = 0u;
+        }
+        telemetry.stage =
+            queued && telemetry.stage == 8u && telemetry.altitude_valid ? 9u
+                                                                        : 0u;
+        telemetry.length = 0u;
+    } else {
+        ++telemetry.stage;
     }
 }
 
 static void send_timing(void) {
-    char line[176];
-    int length = snprintf(
-        line, sizeof line,
-        "#TIMING,WCET_US,SAFETY=%u,ADC=%u,IMU=%u,BARO=%u,SPEED=%u,UART=%u,LCD=%"
-        "u\n",
-        (unsigned int)worst_us[TASK_SAFETY], (unsigned int)worst_us[TASK_ADC],
-        (unsigned int)worst_us[TASK_IMU], (unsigned int)worst_us[TASK_BARO],
-        (unsigned int)worst_us[TASK_SPEED], (unsigned int)worst_us[TASK_UART],
-        (unsigned int)worst_us[TASK_LCD]);
-    (void)queue_formatted(line, length, sizeof line);
+    if (report.kind != REPORT_NONE) {
+        return;
+    }
+    report.kind = REPORT_TIMING;
+    report.step = report.length = report.ready = 0u;
+    for (uint8_t task = 0u; task < TASK_COUNT; ++task) {
+        report.values.timing[task] = worst_us[task];
+    }
+    continue_report();
 }
 
 void fsm_init(void) {
@@ -566,6 +815,9 @@ void fsm_init(void) {
     telemetry_ms = 0u;
     timing_ms = 0u;
     status_requested = safety_seen = 0u;
+    telemetry.stage = telemetry.length = 0u;
+    report.kind = REPORT_NONE;
+    report.step = report.length = report.ready = 0u;
     max_gap_us = 0u;
 
     for (uint8_t task = 0u; task < TASK_COUNT; ++task) {
@@ -647,6 +899,14 @@ void fsm_run(uint32_t tick) {
     } else if (due(tick, &display_ms, DISPLAY_PERIOD_MS)) {
         update_display(tick);
         record_task(TASK_LCD, started_ms, started_us);
+
+    } else if (telemetry.stage) {
+        continue_telemetry();
+        record_task(TASK_UART, started_ms, started_us);
+
+    } else if (report.kind != REPORT_NONE) {
+        continue_report();
+        record_task(TASK_UART, started_ms, started_us);
 
     } else if (status_requested && UART_TxFree() >= 176u) {
         send_status();

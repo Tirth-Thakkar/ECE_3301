@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#define ENCODER_CPR 0UL
+#define ENCODER_CPR 484UL
 #define ENCODER_STARTUP_GRACE_MS 300u
 #define ENCODER_START_DUTY_X10 300u
 #define ENCODER_LOSS_WINDOW_MS 100u
